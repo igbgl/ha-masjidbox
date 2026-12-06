@@ -10,26 +10,17 @@ import voluptuous as vol
 from homeassistant.config_entries import ConfigFlow, ConfigFlowResult, OptionsFlow
 from homeassistant.core import callback
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
-from homeassistant.util import dt as dt_util
 
 from .api import (
-    MasjidboxApiError,
-    MasjidboxAuthError,
     MasjidboxClient,
     MasjidboxConnectionError,
-    MasjidboxDiscoveryError,
-    discover_credentials,
+    MasjidboxNotFoundError,
+    MasjidboxParseError,
 )
 from .const import (
-    CONF_API_BASE,
-    CONF_API_KEY,
-    CONF_BUNDLE_URL,
-    CONF_DAYS,
     CONF_INCLUDE_RAW,
     CONF_POLL_INTERVAL,
-    CONF_REDISCOVER_ON_RELOAD,
     CONF_UNIQUE_ID,
-    DEFAULT_DAYS,
     DEFAULT_INCLUDE_RAW,
     DEFAULT_POLL_INTERVAL_MINUTES,
     DOMAIN,
@@ -60,52 +51,27 @@ class MasjidboxConfigFlow(ConfigFlow, domain=DOMAIN):
             self._abort_if_unique_id_configured()
 
             session = async_get_clientsession(self.hass)
+            client = MasjidboxClient(session, unique_id)
             try:
-                api_base, api_key, bundle_url = await discover_credentials(
-                    session, unique_id
-                )
-            except MasjidboxDiscoveryError as err:
-                msg = str(err)
-                if msg == "prayer_times_not_found":
-                    errors["base"] = "invalid_unique_id"
-                else:
-                    errors["base"] = "discovery_failed"
+                await client.fetch_timetable()
+            except MasjidboxNotFoundError:
+                errors["base"] = "invalid_unique_id"
+            except MasjidboxParseError:
+                errors["base"] = "discovery_failed"
             except MasjidboxConnectionError:
                 errors["base"] = "cannot_connect"
             except Exception:
-                _LOGGER.exception("MasjidBox discovery failed")
+                _LOGGER.exception("MasjidBox validation failed")
                 errors["base"] = "unknown"
             else:
-                client = MasjidboxClient(session, api_base, api_key, unique_id)
-                begin_iso = dt_util.as_local(dt_util.start_of_local_day()).isoformat()
-                try:
-                    await client.fetch_timetable(begin_iso, DEFAULT_DAYS)
-                except MasjidboxAuthError:
-                    errors["base"] = "invalid_auth"
-                except MasjidboxConnectionError:
-                    errors["base"] = "cannot_connect"
-                except MasjidboxApiError:
-                    errors["base"] = "unknown"
-                except Exception:
-                    _LOGGER.exception("MasjidBox API validation failed")
-                    errors["base"] = "unknown"
-                else:
-                    title = f"MasjidBox ({unique_id})"
-                    return self.async_create_entry(
-                        title=title,
-                        data={
-                            CONF_UNIQUE_ID: unique_id,
-                            CONF_API_BASE: api_base,
-                            CONF_API_KEY: api_key,
-                            CONF_BUNDLE_URL: bundle_url,
-                        },
-                        options={
-                            CONF_POLL_INTERVAL: DEFAULT_POLL_INTERVAL_MINUTES,
-                            CONF_DAYS: DEFAULT_DAYS,
-                            CONF_REDISCOVER_ON_RELOAD: False,
-                            CONF_INCLUDE_RAW: DEFAULT_INCLUDE_RAW,
-                        },
-                    )
+                return self.async_create_entry(
+                    title=f"MasjidBox ({unique_id})",
+                    data={CONF_UNIQUE_ID: unique_id},
+                    options={
+                        CONF_POLL_INTERVAL: DEFAULT_POLL_INTERVAL_MINUTES,
+                        CONF_INCLUDE_RAW: DEFAULT_INCLUDE_RAW,
+                    },
+                )
 
         return self.async_show_form(
             step_id="user",
@@ -138,16 +104,6 @@ class MasjidboxOptionsFlow(OptionsFlow):
                             CONF_POLL_INTERVAL, DEFAULT_POLL_INTERVAL_MINUTES
                         ),
                     ): vol.All(vol.Coerce(int), vol.Range(min=5, max=24 * 60)),
-                    vol.Optional(
-                        CONF_DAYS,
-                        default=self.config_entry.options.get(CONF_DAYS, DEFAULT_DAYS),
-                    ): vol.All(vol.Coerce(int), vol.Range(min=1, max=14)),
-                    vol.Optional(
-                        CONF_REDISCOVER_ON_RELOAD,
-                        default=self.config_entry.options.get(
-                            CONF_REDISCOVER_ON_RELOAD, False
-                        ),
-                    ): bool,
                     vol.Optional(
                         CONF_INCLUDE_RAW,
                         default=self.config_entry.options.get(

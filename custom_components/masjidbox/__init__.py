@@ -9,15 +9,8 @@ from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
-from .api import MasjidboxClient, discover_credentials
-from .const import (
-    CONF_API_BASE,
-    CONF_API_KEY,
-    CONF_BUNDLE_URL,
-    CONF_REDISCOVER_ON_RELOAD,
-    CONF_UNIQUE_ID,
-    DOMAIN,
-)
+from .api import MasjidboxClient
+from .const import CONF_UNIQUE_ID, DOMAIN
 from .coordinator import MasjidboxCoordinator
 
 _LOGGER = logging.getLogger(__name__)
@@ -32,31 +25,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     session = async_get_clientsession(hass)
     unique_id = entry.data[CONF_UNIQUE_ID]
 
-    if entry.options.get(CONF_REDISCOVER_ON_RELOAD):
-        try:
-            api_base, api_key, bundle_url = await discover_credentials(
-                session, unique_id
-            )
-            hass.config_entries.async_update_entry(
-                entry,
-                data={
-                    **entry.data,
-                    CONF_API_BASE: api_base,
-                    CONF_API_KEY: api_key,
-                    CONF_BUNDLE_URL: bundle_url,
-                },
-            )
-        except Exception:
-            _LOGGER.exception(
-                "MasjidBox re-discovery on reload failed; using stored credentials"
-            )
-
-    client = MasjidboxClient(
-        session,
-        entry.data[CONF_API_BASE],
-        entry.data[CONF_API_KEY],
-        unique_id,
-    )
+    client = MasjidboxClient(session, unique_id)
     coordinator = MasjidboxCoordinator(hass, entry, client)
     await coordinator.async_config_entry_first_refresh()
 

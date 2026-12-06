@@ -8,26 +8,14 @@ from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 
-from .api import (
-    MasjidboxApiError,
-    MasjidboxAuthError,
-    MasjidboxClient,
-    MasjidboxConnectionError,
-    discover_credentials,
-)
+from .api import MasjidboxApiError, MasjidboxClient, MasjidboxConnectionError
 from .const import (
-    CONF_API_BASE,
-    CONF_API_KEY,
-    CONF_BUNDLE_URL,
-    CONF_DAYS,
     CONF_INCLUDE_RAW,
     CONF_POLL_INTERVAL,
     CONF_UNIQUE_ID,
-    DEFAULT_DAYS,
     DEFAULT_INCLUDE_RAW,
     DEFAULT_POLL_INTERVAL_MINUTES,
     DOMAIN,
@@ -182,51 +170,16 @@ class MasjidboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.entry = entry
         self.client = client
 
-    def _days(self) -> int:
-        d = self.entry.options.get(CONF_DAYS, DEFAULT_DAYS)
-        try:
-            n = int(d)
-        except (TypeError, ValueError):
-            return DEFAULT_DAYS
-        return max(1, min(14, n))
-
     def _include_raw(self) -> bool:
         return bool(self.entry.options.get(CONF_INCLUDE_RAW, DEFAULT_INCLUDE_RAW))
 
-    async def _rediscover_and_persist(self) -> None:
-        session = async_get_clientsession(self.hass)
-        api_base, api_key, bundle_url = await discover_credentials(
-            session, self.entry.data[CONF_UNIQUE_ID]
-        )
-        new_data = {
-            **self.entry.data,
-            CONF_API_BASE: api_base,
-            CONF_API_KEY: api_key,
-            CONF_BUNDLE_URL: bundle_url,
-        }
-        self.hass.config_entries.async_update_entry(self.entry, data=new_data)
-        self.client.set_credentials(api_base, api_key)
-        _LOGGER.info("MasjidBox credentials re-discovered and saved")
-
     async def _async_update_data(self) -> dict[str, Any]:
-        begin = dt_util.start_of_local_day()
-        begin_iso = dt_util.as_local(begin).isoformat()
-        days = self._days()
-
         try:
-            payload = await self.client.fetch_timetable(begin_iso, days)
-        except MasjidboxAuthError as err:
-            _LOGGER.warning("MasjidBox auth failed, attempting re-discovery: %s", err)
-            try:
-                await self._rediscover_and_persist()
-                payload = await self.client.fetch_timetable(begin_iso, days)
-            except MasjidboxApiError as err2:
-                raise UpdateFailed(f"MasjidBox API error after re-discovery: {err2}") from err2
-
+            payload = await self.client.fetch_timetable()
         except MasjidboxConnectionError as err:
             raise UpdateFailed(f"Connection error: {err}") from err
         except MasjidboxApiError as err:
-            raise UpdateFailed(str(err)) from err
+            raise UpdateFailed(f"MasjidBox error: {err}") from err
 
         timetable = payload.get("timetable")
         if not isinstance(timetable, list):
@@ -242,7 +195,7 @@ class MasjidboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         jumuah_row = _find_row_for_local_date(timetable, jumuah_date)
         if jumuah_row is None:
             _LOGGER.debug(
-                "No timetable row for upcoming Jumuah (%s); raise API days if needed",
+                "No timetable row for upcoming Jumuah (%s)",
                 jumuah_date.isoformat(),
             )
 

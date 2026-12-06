@@ -3,7 +3,7 @@
     "step": {
       "user": {
         "title": "MasjidBox",
-        "description": "Enter your masjid unique ID (slug from masjidbox.com/prayer-times/…). The integration discovers the API endpoint from the public website.",
+        "description": "Enter your masjid unique ID (slug from masjidbox.com/prayer-times/…). Prayer times are read from the public prayer-times page.",
         "data": {
           "unique_id": "Masjid unique ID"
         },
@@ -14,9 +14,8 @@
     },
     "error": {
       "cannot_connect": "Failed to connect to MasjidBox",
-      "invalid_auth": "API rejected the key (try again; the site may have updated)",
       "unknown": "An unexpected error occurred",
-      "discovery_failed": "Could not find API settings on the prayer-times page (site layout may have changed)",
+      "discovery_failed": "Could not read prayer times from the page (site layout may have changed)",
       "invalid_unique_id": "Prayer-times page not found for this ID"
     },
     "abort": {
@@ -29,14 +28,10 @@
         "title": "MasjidBox options",
         "data": {
           "poll_interval": "Update interval (minutes)",
-          "days": "API days window",
-          "rediscover_on_reload": "Re-discover API key on reload",
-          "include_raw": "Include raw API payload in attributes"
+          "include_raw": "Include raw page payload in attributes"
         },
         "data_description": {
           "poll_interval": "How often to refresh prayer data",
-          "days": "Number of days requested from the API (must cover today)",
-          "rediscover_on_reload": "When enabled, fetches the site bundle again on each integration reload (e.g. HA restart)",
           "include_raw": "Adds a large raw JSON blob to the coordinator for debugging"
         }
       }

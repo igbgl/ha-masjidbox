@@ -4,15 +4,12 @@
 
 ## Features
 
-- Discovers the public API base URL and embedded key from the site (no manual API key).
-- Stores credentials in the config entry; routine updates **do not** re-download the JavaScript bundle.
-- Re-runs discovery automatically if the API returns **401/403**, then retries.
-- Optional **re-discover on reload** (off by default): fetches the bundle again when the integration reloads (e.g. after a Home Assistant restart).
+- Reads the 7-day timetable embedded in the public prayer-times page (no API key needed).
 - One **device** per masjid with **timestamp** sensors: Fajr, sunrise, Dhuhr, Asr, Maghrib, Isha (adhan + iqamah where available), plus Jumuah adhan and iqamah when present in the timetable.
 
 ## Disclaimer
 
-**Not** an official product. It relies on public pages and patterns that may change. The embedded API key is meant for the web app; storing it in Home Assistant follows the same trust model as the browser. Use at your own risk. Respect [MasjidBox](https://masjidbox.com/) terms of use.
+**Not** an official product. It relies on public pages and patterns that may change. Use at your own risk. Respect [MasjidBox](https://masjidbox.com/) terms of use.
 
 ## Installation
 
@@ -26,9 +23,7 @@ Restart Home Assistant, then **Settings → Devices & services → Add integrati
 |--------|-------------|
 | **Masjid unique ID** | Slug from the prayer-times URL (required). |
 | **Update interval** | Minutes between refreshes (default 30). |
-| **API days window** | `days` query parameter (default 7; must include today). |
-| **Re-discover API key on reload** | When enabled, runs HTML/JS discovery on each reload. |
-| **Include raw API payload** | Adds the full JSON to the **Fajr adhan** sensor attributes (debug). |
+| **Include raw page payload** | Adds the full payload to the **Fajr adhan** sensor attributes (debug). |
 
 ## Debugging
 
