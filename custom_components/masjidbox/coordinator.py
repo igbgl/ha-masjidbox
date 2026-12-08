@@ -8,12 +8,21 @@ from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 
-from .api import MasjidboxApiError, MasjidboxClient, MasjidboxConnectionError
+from .api import (
+    MasjidboxApiError,
+    MasjidboxAuthError,
+    MasjidboxClient,
+    MasjidboxConnectionError,
+)
 from .const import (
+    CONF_ADDRESS,
     CONF_INCLUDE_RAW,
+    CONF_MASJID_ID,
+    CONF_NAME,
     CONF_POLL_INTERVAL,
     CONF_UNIQUE_ID,
     DEFAULT_INCLUDE_RAW,
@@ -175,7 +184,11 @@ class MasjidboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     async def _async_update_data(self) -> dict[str, Any]:
         try:
-            payload = await self.client.fetch_timetable()
+            payload = await self.client.fetch_timetable(
+                self.entry.data[CONF_MASJID_ID]
+            )
+        except MasjidboxAuthError as err:
+            raise ConfigEntryAuthFailed(f"API key refused: {err}") from err
         except MasjidboxConnectionError as err:
             raise UpdateFailed(f"Connection error: {err}") from err
         except MasjidboxApiError as err:
@@ -203,11 +216,12 @@ class MasjidboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         result: dict[str, Any] = {
             "unique_id": self.entry.data[CONF_UNIQUE_ID],
-            "masjid_name": payload.get("name"),
-            "address": payload.get("address"),
+            "masjid_name": self.entry.data.get(CONF_NAME),
+            "address": self.entry.data.get(CONF_ADDRESS),
+            "report_url": payload["report_url"],
             "times": times,
             "today_row": today_row,
         }
         if self._include_raw():
-            result["raw"] = payload
+            result["raw"] = payload["response"]
         return result

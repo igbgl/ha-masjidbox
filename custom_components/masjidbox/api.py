@@ -1,30 +1,16 @@
-"""MasjidBox client.
-
-The public prayer-times page (https://masjidbox.com/prayer-times/<slug>) is
-server-rendered and embeds the masjid data, including a 7-day timetable, as a
-serialized JavaScript object (``payload:$R[n]={...}``). We fetch the page and
-parse that object; no API key is needed.
-"""
+"""Client for the Masjidbox API (https://hub.masjidbox.com/docs)."""
 
 from __future__ import annotations
 
-import json
-import logging
-import re
+from datetime import date, datetime, timedelta
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import aiohttp
 
-from .const import MASJIDBOX_ORIGIN, PRAYER_TIMES_PATH
+from .const import API_BASE
 
-_LOGGER = logging.getLogger(__name__)
-
-USER_AGENT = (
-    "Mozilla/5.0 (compatible; HomeAssistant-MasjidBox/1.0; +https://www.home-assistant.io/)"
-)
-
-# Start of the page payload in the router state, e.g. `payload:$R[15]={name:"…"`.
-_PAYLOAD_RE = re.compile(r"payload:(?=\$R\[\d+\]=\{|\{)")
+PRAYERS = ("fajr", "dhuhr", "asr", "maghrib", "isha")
 
 
 class MasjidboxApiError(Exception):
@@ -32,194 +18,89 @@ class MasjidboxApiError(Exception):
 
 
 class MasjidboxConnectionError(MasjidboxApiError):
-    """Network or HTTP error."""
+    """Network error, rate limit or server error: worth retrying."""
+
+
+class MasjidboxAuthError(MasjidboxApiError):
+    """The API key is missing, wrong, revoked or not allowed."""
 
 
 class MasjidboxNotFoundError(MasjidboxApiError):
-    """No prayer-times page for this unique ID."""
+    """No masjid with this id."""
 
 
-class MasjidboxParseError(MasjidboxApiError):
-    """Page did not contain the expected data (site layout changed)."""
+def _iso(day: date, clock: str | None, zone: ZoneInfo, add_days: int = 0) -> str | None:
+    """A masjid's wall-clock `HH:MM` on `day`, as an aware ISO datetime."""
+    if not clock:
+        return None
+    hour, minute = (int(part) for part in clock.split(":"))
+    moment = datetime(day.year, day.month, day.day, hour, minute, tzinfo=zone)
+    return (moment + timedelta(days=add_days)).isoformat()
 
 
-class _JsLiteralParser:
-    """Parse the subset of JS object literals emitted by the page serializer.
+def _row(item: dict[str, Any], zone: ZoneInfo) -> dict[str, Any]:
+    """One day of the API schedule, as the rows the coordinator reads."""
+    day = date.fromisoformat(item["date"])
+    prayers = item["prayers"]
+    maghrib = prayers["maghrib"]["athan"]
 
-    Supports objects, arrays, double-quoted strings, numbers, `!0`/`!1`,
-    `true`/`false`/`null`/`void 0`, and seroval `$R[n]=` assignments and
-    `$R[n]` back-references.
-    """
+    def at(prayer: str, kind: str) -> str | None:
+        clock = prayers[prayer][kind]
+        # At high latitudes isha can fall after midnight.
+        after_midnight = prayer == "isha" and bool(clock) and clock < maghrib
+        return _iso(day, clock, zone, 1 if after_midnight else 0)
 
-    _NUM_RE = re.compile(r"-?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?")
-    _IDENT_RE = re.compile(r"[A-Za-z_$][\w$]*")
-    _REF_RE = re.compile(r"\$R\[(\d+)\]")
-
-    def __init__(self, text: str, pos: int) -> None:
-        self._s = text
-        self._i = pos
-        self._refs: dict[int, Any] = {}
-
-    def parse(self) -> Any:
-        return self._value()
-
-    def _error(self, msg: str) -> MasjidboxParseError:
-        snippet = self._s[self._i : self._i + 40]
-        return MasjidboxParseError(f"{msg} at {self._i}: {snippet!r}")
-
-    def _value(self) -> Any:
-        s, i = self._s, self._i
-        m = self._REF_RE.match(s, i)
-        if m:
-            idx = int(m.group(1))
-            self._i = m.end()
-            if self._i < len(s) and s[self._i] == "=":
-                self._i += 1
-                val = self._value()
-                self._refs[idx] = val
-                return val
-            if idx not in self._refs:
-                raise self._error("unknown reference")
-            return self._refs[idx]
-        ch = s[i] if i < len(s) else ""
-        if ch == "{":
-            return self._object()
-        if ch == "[":
-            return self._array()
-        if ch == '"':
-            return self._string()
-        if s.startswith("!0", i):
-            self._i += 2
-            return True
-        if s.startswith("!1", i):
-            self._i += 2
-            return False
-        if s.startswith("void 0", i):
-            self._i += 6
-            return None
-        for word, val in (("true", True), ("false", False), ("null", None)):
-            if s.startswith(word, i):
-                self._i += len(word)
-                return val
-        m = self._NUM_RE.match(s, i)
-        if m:
-            self._i = m.end()
-            txt = m.group(0)
-            return float(txt) if any(c in txt for c in ".eE") else int(txt)
-        raise self._error("unexpected token")
-
-    def _string(self) -> str:
-        s = self._s
-        j = self._i + 1
-        while j < len(s):
-            c = s[j]
-            if c == "\\":
-                j += 2
-                continue
-            if c == '"':
-                break
-            j += 1
-        else:
-            raise self._error("unterminated string")
-        raw = s[self._i : j + 1]
-        self._i = j + 1
-        # JS allows \xHH (not valid JSON).
-        raw = re.sub(r"\\x([0-9a-fA-F]{2})", r"\\u00\1", raw)
-        try:
-            return json.loads(raw)
-        except ValueError as err:
-            raise self._error("bad string") from err
-
-    def _object(self) -> dict[str, Any]:
-        s = self._s
-        self._i += 1
-        out: dict[str, Any] = {}
-        if s.startswith("}", self._i):
-            self._i += 1
-            return out
-        while True:
-            if s.startswith('"', self._i):
-                key = self._string()
-            else:
-                m = self._IDENT_RE.match(s, self._i) or self._NUM_RE.match(s, self._i)
-                if not m:
-                    raise self._error("bad object key")
-                key = m.group(0)
-                self._i = m.end()
-            if not s.startswith(":", self._i):
-                raise self._error("expected ':'")
-            self._i += 1
-            out[key] = self._value()
-            if s.startswith(",", self._i):
-                self._i += 1
-                continue
-            if s.startswith("}", self._i):
-                self._i += 1
-                return out
-            raise self._error("expected ',' or '}'")
-
-    def _array(self) -> list[Any]:
-        s = self._s
-        self._i += 1
-        out: list[Any] = []
-        if s.startswith("]", self._i):
-            self._i += 1
-            return out
-        while True:
-            out.append(self._value())
-            if s.startswith(",", self._i):
-                self._i += 1
-                continue
-            if s.startswith("]", self._i):
-                self._i += 1
-                return out
-            raise self._error("expected ',' or ']'")
-
-
-def parse_page_payload(html: str) -> dict[str, Any]:
-    """Extract the masjid payload (name, address, timetable, …) from page HTML.
-
-    Raises:
-        MasjidboxParseError: Payload missing or malformed.
-    """
-    m = _PAYLOAD_RE.search(html)
-    if not m:
-        raise MasjidboxParseError("payload not found in page")
-    data = _JsLiteralParser(html, m.end()).parse()
-    if not isinstance(data, dict) or not isinstance(data.get("timetable"), list):
-        raise MasjidboxParseError("payload has no timetable")
-    return data
+    row: dict[str, Any] = {
+        "date": _iso(day, "12:00", zone),
+        "sunrise": _iso(day, item.get("sunrise"), zone),
+        "iqamah": {prayer: at(prayer, "iqamah") for prayer in PRAYERS},
+    }
+    for prayer in PRAYERS:
+        row[prayer] = at(prayer, "athan")
+    if item.get("jumuah"):
+        row["jumuah"] = [_iso(day, clock, zone) for clock in item["jumuah"]]
+    return row
 
 
 class MasjidboxClient:
-    """Fetches prayer data from the public MasjidBox prayer-times page."""
+    """Reads masjids and prayer times with a project API key."""
 
-    def __init__(self, session: aiohttp.ClientSession, unique_id: str) -> None:
+    def __init__(self, session: aiohttp.ClientSession, api_key: str) -> None:
         self._session = session
-        self._unique_id = unique_id.strip()
+        self._api_key = api_key.strip()
 
-    @property
-    def unique_id(self) -> str:
-        return self._unique_id
-
-    async def fetch_timetable(self) -> dict[str, Any]:
-        """Return the page payload: name, address, timetable (7 days from today).
-
-        Raises:
-            MasjidboxNotFoundError: 404 for this unique ID.
-            MasjidboxConnectionError: Other HTTP/network errors.
-            MasjidboxParseError: Page layout not understood.
-        """
-        url = f"{MASJIDBOX_ORIGIN}{PRAYER_TIMES_PATH}/{self._unique_id}"
-        headers = {"User-Agent": USER_AGENT, "Accept": "text/html"}
+    async def _get(self, path: str, params: dict[str, str] | None = None) -> Any:
+        headers = {"Authorization": f"Bearer {self._api_key}"}
         try:
-            async with self._session.get(url, headers=headers) as resp:
+            async with self._session.get(
+                f"{API_BASE}{path}",
+                params=params,
+                headers=headers,
+                timeout=aiohttp.ClientTimeout(total=30),
+            ) as resp:
+                if resp.status in (401, 403):
+                    raise MasjidboxAuthError(f"HTTP {resp.status}")
                 if resp.status == 404:
-                    raise MasjidboxNotFoundError(self._unique_id)
+                    raise MasjidboxNotFoundError(path)
                 if resp.status >= 400:
-                    raise MasjidboxConnectionError(f"HTTP {resp.status} for {url}")
-                html = await resp.text()
-        except aiohttp.ClientError as err:
-            raise MasjidboxConnectionError(str(err)) from err
+                    raise MasjidboxConnectionError(f"HTTP {resp.status} for {path}")
+                return await resp.json()
+        except (aiohttp.ClientError, TimeoutError, ValueError) as err:
+            raise MasjidboxConnectionError(str(err) or type(err).__name__) from err
 
-        return parse_page_payload(html)
+    async def search(self, query: str) -> list[dict[str, Any]]:
+        """Masjids matching a name, best first."""
+        return (await self._get("/masjids/search", {"q": query.strip()}))["data"]
+
+    async def fetch_timetable(self, masjid_id: str) -> dict[str, Any]:
+        """Today and the six following days, in the masjid's timezone."""
+        schedule = await self._get(f"/masjids/{masjid_id}/prayer-times/weekly")
+        try:
+            zone = ZoneInfo(schedule["timezone"])
+            return {
+                "timetable": [_row(item, zone) for item in schedule["data"]],
+                "report_url": schedule["links"]["report"],
+                "response": schedule,
+            }
+        except (KeyError, TypeError, ValueError) as err:
+            raise MasjidboxApiError(f"Unexpected response: {err!r}") from err
