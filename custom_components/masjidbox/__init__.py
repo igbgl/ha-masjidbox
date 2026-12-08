@@ -5,12 +5,13 @@ from __future__ import annotations
 import logging
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import Platform
+from homeassistant.const import CONF_API_KEY, Platform
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from .api import MasjidboxClient
-from .const import CONF_UNIQUE_ID, DOMAIN
+from .const import CONF_MASJID_ID, DOMAIN
 from .coordinator import MasjidboxCoordinator
 
 _LOGGER = logging.getLogger(__name__)
@@ -20,12 +21,14 @@ PLATFORMS: list[Platform] = [Platform.SENSOR]
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up MasjidBox from a config entry."""
+    # Entries created before the API have neither: ask for them in a reauth flow.
+    if not entry.data.get(CONF_API_KEY) or not entry.data.get(CONF_MASJID_ID):
+        raise ConfigEntryAuthFailed("A Masjidbox API key is needed")
+
     hass.data.setdefault(DOMAIN, {})
 
     session = async_get_clientsession(hass)
-    unique_id = entry.data[CONF_UNIQUE_ID]
-
-    client = MasjidboxClient(session, unique_id)
+    client = MasjidboxClient(session, entry.data[CONF_API_KEY])
     coordinator = MasjidboxCoordinator(hass, entry, client)
     await coordinator.async_config_entry_first_refresh()
 

@@ -117,6 +117,9 @@ class MasjidboxPrayerSensor(
         addr = self.coordinator.data.get("address")
         if addr:
             attrs["address"] = addr
+        # Show this link next to the times on a dashboard.
+        if report_url := self.coordinator.data.get("report_url"):
+            attrs["report_url"] = report_url
         # Avoid attaching the full API payload to every entity.
         if (
             self.entity_description.key == "fajr_adhan"

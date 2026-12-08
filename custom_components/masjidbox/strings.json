@@ -3,23 +3,53 @@
     "step": {
       "user": {
         "title": "MasjidBox",
-        "description": "Enter your masjid unique ID (slug from masjidbox.com/prayer-times/…). Prayer times are read from the public prayer-times page.",
+        "description": "Enter your Masjidbox API key and search for your masjid. Keys are free: see the README.",
         "data": {
-          "unique_id": "Masjid unique ID"
+          "api_key": "API key",
+          "query": "Masjid name"
         },
         "data_description": {
-          "unique_id": "e.g. islam-bgl from https://masjidbox.com/prayer-times/islam-bgl"
+          "api_key": "A secret key (mbx_sk_live_…) from https://hub.masjidbox.com/console"
+        }
+      },
+      "pick": {
+        "title": "Choose your masjid",
+        "data": {
+          "masjid_id": "Masjid"
+        }
+      },
+      "reauth_confirm": {
+        "title": "MasjidBox now uses the API",
+        "description": "Enter your Masjidbox API key and choose your masjid once more. Your entities keep their ids.",
+        "data": {
+          "api_key": "API key",
+          "query": "Masjid name"
+        },
+        "data_description": {
+          "api_key": "A secret key (mbx_sk_live_…) from https://hub.masjidbox.com/console"
+        }
+      },
+      "reauth_key": {
+        "title": "New API key",
+        "description": "The stored key was refused.",
+        "data": {
+          "api_key": "API key"
+        },
+        "data_description": {
+          "api_key": "A secret key (mbx_sk_live_…) from https://hub.masjidbox.com/console"
         }
       }
     },
     "error": {
-      "cannot_connect": "Failed to connect to MasjidBox",
-      "unknown": "An unexpected error occurred",
-      "discovery_failed": "Could not read prayer times from the page (site layout may have changed)",
-      "invalid_unique_id": "Prayer-times page not found for this ID"
+      "cannot_connect": "Failed to connect to MasjidBox, or the quota is used up",
+      "invalid_auth": "The API key was refused",
+      "not_found": "Masjid not found",
+      "no_results": "No masjid matches this name",
+      "unknown": "An unexpected error occurred"
     },
     "abort": {
-      "already_configured": "This masjid is already configured"
+      "already_configured": "This masjid is already configured",
+      "reauth_successful": "MasjidBox updated"
     }
   },
   "options": {
@@ -28,7 +58,7 @@
         "title": "MasjidBox options",
         "data": {
           "poll_interval": "Update interval (minutes)",
-          "include_raw": "Include raw page payload in attributes"
+          "include_raw": "Include raw API response in attributes"
         },
         "data_description": {
           "poll_interval": "How often to refresh prayer data",
