@@ -1,6 +1,6 @@
 # ADR-0001: Use the official MasjidBox API
 
-Status: Accepted by the Architect (release conditions below)
+Status: Accepted by the Architect; released by the maintainer's decision (see below)
 Date: 2026-12-12
 
 ## Context
@@ -60,3 +60,10 @@ scraping. MasjidBox offers a free, keyed API at https://hub.masjidbox.com.
   automatically: one with a masjid key and one with a project key.
 - MasjidBox confirms in writing that per-household keys are allowed for this
   public integration.
+
+## Release decision
+On 2026-12-12 the maintainer decided to release. Status of the conditions then:
+- Offline tests: passed.
+- Live tests with a masjid key and a project key: no result recorded.
+- Per-household keys: the Masjidbox account's pull request #1 to this repository
+  tells its users to each get their own household key.
