@@ -7,6 +7,7 @@ from typing import Final
 DOMAIN: Final = "masjidbox"
 
 HUB_URL: Final = "https://hub.masjidbox.com"
+DASHBOARD_KEYS_URL: Final = "https://dashboard.masjidbox.com/a/api/keys/new"
 
 # Config entry data. CONF_UNIQUE_ID is the legacy URL slug on migrated entries and
 # the masjid id on new ones; entity and device ids are built from it.
@@ -15,6 +16,12 @@ CONF_HUB_API_KEY: Final = "hub_api_key"
 CONF_MASJID_ID: Final = "masjid_id"
 CONF_MASJID_NAME: Final = "masjid_name"
 CONF_ADDRESS: Final = "address"
+CONF_KEY_TYPE: Final = "key_type"
+
+# A masjid's own key (dashboard) or a personal project key (developer console).
+# The API serves each from its own endpoints. Absent means project.
+KEY_TYPE_MASJID: Final = "masjid"
+KEY_TYPE_PROJECT: Final = "project"
 
 # Form field only, never stored.
 CONF_MASJID: Final = "masjid"

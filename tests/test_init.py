@@ -14,13 +14,13 @@ from pytest_homeassistant_custom_component.common import (
     async_fire_time_changed,
 )
 
-from .conftest import MASJID_ID, REPORT, WEEKLY_URL, make_weekly
+from .conftest import MASJID_ID, OWN_WEEKLY_URL, REPORT, WEEKLY_URL, make_weekly
 
 KEY = "mbx_sk_live_secret"
 NOW = "2026-12-12 12:00:00+00:00"
 
 
-def hub_entry(**kwargs):
+def hub_entry(**data):
     return MockConfigEntry(
         domain="masjidbox",
         version=2,
@@ -31,9 +31,9 @@ def hub_entry(**kwargs):
             "masjid_id": MASJID_ID,
             "masjid_name": "Test Masjid",
             "address": "Street 1, Town",
+            **data,
         },
         options={"poll_interval": 30},
-        **kwargs,
     )
 
 
@@ -50,9 +50,9 @@ def state(hass, key):
     return hass.states.get(entity_id)
 
 
-async def poll(hass, freezer, aioclient_mock, minutes=31, **response):
+async def poll(hass, freezer, aioclient_mock, minutes=31, url=WEEKLY_URL, **response):
     aioclient_mock.clear_requests()
-    aioclient_mock.get(WEEKLY_URL, **response)
+    aioclient_mock.get(url, **response)
     freezer.tick(timedelta(minutes=minutes))
     async_fire_time_changed(hass)
     # Scheduled refreshes run as background tasks.
@@ -92,7 +92,7 @@ async def test_migration_drops_old_key_and_asks_for_new(hass, aioclient_mock):
     assert dict(entry.options) == {"poll_interval": 5}
     assert entry.state is ConfigEntryState.SETUP_ERROR
     flows = hass.config_entries.flow.async_progress()
-    assert [f["step_id"] for f in flows] == ["reauth_masjid"]
+    assert [f["step_id"] for f in flows] == ["reauth_setup"]
     assert aioclient_mock.call_count == 0
 
 
@@ -150,7 +150,7 @@ async def test_revoked_key_starts_reauth(hass, freezer, aioclient_mock, caplog):
         hass, freezer, aioclient_mock, status=401, json={"code": "INVALID_API_KEY"}
     )
     flows = hass.config_entries.flow.async_progress()
-    assert [f["step_id"] for f in flows] == ["reauth_key"]
+    assert [f["step_id"] for f in flows] == ["reauth_personal_key"]
     assert KEY not in caplog.text
 
 
@@ -169,6 +169,42 @@ async def test_masjid_gone_drops_cache_and_raises_issue(hass, freezer, aioclient
     await poll(hass, freezer, aioclient_mock, json=make_weekly())
     assert state(hass, "fajr_adhan").state != "unavailable"
     assert not ir.async_get(hass).async_get_issue("masjidbox", issue_id)
+
+
+async def own_key_setup(hass, freezer, aioclient_mock):
+    freezer.move_to(NOW)
+    aioclient_mock.get(OWN_WEEKLY_URL, json=make_weekly())
+    entry = hub_entry(key_type="masjid", hub_api_key="mbx_pk_live_own")
+    await setup(hass, entry)
+    assert entry.state is ConfigEntryState.LOADED
+    assert state(hass, "fajr_adhan").state == "2026-12-12T04:55:00+00:00"
+    assert [str(call[1]) for call in aioclient_mock.mock_calls] == [OWN_WEEKLY_URL]
+    return entry
+
+
+async def test_masjid_key_for_another_masjid(hass, freezer, aioclient_mock):
+    entry = await own_key_setup(hass, freezer, aioclient_mock)
+    other = make_weekly() | {"masjid": "msj_other"}
+    await poll(hass, freezer, aioclient_mock, url=OWN_WEEKLY_URL, json=other)
+    assert state(hass, "fajr_adhan").state == "unavailable"
+    assert ir.async_get(hass).async_get_issue(
+        "masjidbox", f"masjid_not_found_{entry.entry_id}"
+    )
+
+
+async def test_masjid_key_loses_right(hass, freezer, aioclient_mock):
+    await own_key_setup(hass, freezer, aioclient_mock)
+    refused = {"status": 403, "json": {"code": "INSUFFICIENT_SCOPE"}}
+    await poll(hass, freezer, aioclient_mock, url=OWN_WEEKLY_URL, **refused)
+    flows = hass.config_entries.flow.async_progress()
+    assert [f["step_id"] for f in flows] == ["reauth_masjid_key"]
+
+
+async def test_unknown_key_type_fails_setup(hass, aioclient_mock):
+    entry = hub_entry(key_type="other")
+    await setup(hass, entry)
+    assert entry.state is ConfigEntryState.SETUP_ERROR
+    assert aioclient_mock.call_count == 0
 
 
 async def test_malformed_schedule_retries_setup(hass, freezer, aioclient_mock):
