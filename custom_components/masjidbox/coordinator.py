@@ -21,6 +21,7 @@ from .api import (
     MasjidboxClient,
     MasjidboxNotFoundError,
     MasjidboxRateLimitError,
+    MasjidboxScopeError,
     MasjidboxTransientError,
 )
 from .const import (
@@ -31,6 +32,7 @@ from .const import (
     DEFAULT_POLL_INTERVAL_MINUTES,
     DOMAIN,
     ISSUE_MASJID_NOT_FOUND,
+    KEY_TYPE_MASJID,
 )
 from .schedule import build_times, covers
 
@@ -81,7 +83,13 @@ class MasjidboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return self._build()
 
         try:
-            schedule = await self.client.get_weekly(self.entry.data[CONF_MASJID_ID])
+            masjid_id = self.entry.data[CONF_MASJID_ID]
+            schedule = await self.client.get_weekly(masjid_id)
+            if (
+                self.client.key_type == KEY_TYPE_MASJID
+                and schedule["masjid"] != masjid_id
+            ):
+                raise MasjidboxNotFoundError("The key now serves another masjid")
             tz = await dt_util.async_get_time_zone(schedule["timezone"])
             if tz is None:
                 raise MasjidboxApiError("Unknown timezone in response")
@@ -93,6 +101,11 @@ class MasjidboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             _ = schedule["links"]["report"]
         except MasjidboxAuthError as err:
             raise ConfigEntryAuthFailed(str(err)) from err
+        except MasjidboxScopeError as err:
+            # A masjid key's rights can be edited in the dashboard at any time.
+            if self.client.key_type == KEY_TYPE_MASJID:
+                raise ConfigEntryAuthFailed(str(err)) from err
+            raise UpdateFailed(str(err)) from err
         except MasjidboxNotFoundError as err:
             # The terms require dropping a masjid that left MasjidBox.
             self._schedule = None

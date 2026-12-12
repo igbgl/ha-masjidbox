@@ -7,6 +7,8 @@ import pytest
 HUB = "https://hub.masjidbox.com/v1/masjids"
 MASJID_ID = "msj_abc123defg"
 WEEKLY_URL = f"{HUB}/{MASJID_ID}/prayer-times/weekly"
+OWN_URL = "https://hub.masjidbox.com/v1/masjid"
+OWN_WEEKLY_URL = f"{OWN_URL}/prayer-times/weekly"
 REPORT = f"https://hub.masjidbox.com/report/{MASJID_ID}/ref"
 MASJID = {
     "object": "masjid",

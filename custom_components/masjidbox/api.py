@@ -7,7 +7,7 @@ from urllib.parse import quote
 
 import aiohttp
 
-from .const import HUB_URL
+from .const import HUB_URL, KEY_TYPE_MASJID, KEY_TYPE_PROJECT
 
 REQUEST_TIMEOUT = aiohttp.ClientTimeout(total=20)
 DEFAULT_RETRY_AFTER = 60
@@ -19,6 +19,10 @@ class MasjidboxApiError(Exception):
 
 class MasjidboxAuthError(MasjidboxApiError):
     """Missing, malformed, unknown or revoked key."""
+
+
+class MasjidboxScopeError(MasjidboxApiError):
+    """The key lacks a right, or is of the other type."""
 
 
 class MasjidboxNotFoundError(MasjidboxApiError):
@@ -45,11 +49,16 @@ def _retry_after(value: str | None) -> int:
 
 
 class MasjidboxClient:
-    """Read-only client using the user's own project key."""
+    """Read-only client using the user's own key."""
 
-    def __init__(self, session: aiohttp.ClientSession, api_key: str) -> None:
+    def __init__(
+        self, session: aiohttp.ClientSession, api_key: str, key_type: str
+    ) -> None:
+        if key_type not in (KEY_TYPE_MASJID, KEY_TYPE_PROJECT):
+            raise ValueError(f"Unknown key type: {key_type}")
         self._session = session
         self._api_key = api_key
+        self.key_type = key_type
 
     async def search(self, query: str) -> list[dict[str, Any]]:
         """Masjids matching a name, best first."""
@@ -62,8 +71,19 @@ class MasjidboxClient:
         """One masjid by its `msj_…` id."""
         return await self._get(f"/v1/masjids/{quote(masjid_id, safe='')}")
 
-    async def get_weekly(self, masjid_id: str) -> dict[str, Any]:
-        """Prayer times from today to today + 6 days, in the masjid's timezone."""
+    async def get_own_masjid(self) -> dict[str, Any]:
+        """The organization a masjid key belongs to."""
+        return await self._get("/v1/masjid")
+
+    async def get_weekly(self, masjid_id: str | None = None) -> dict[str, Any]:
+        """Prayer times from today to today + 6 days, in the masjid's timezone.
+
+        A masjid key always gets its own masjid, whatever the id.
+        """
+        if self.key_type == KEY_TYPE_MASJID:
+            return await self._get("/v1/masjid/prayer-times/weekly")
+        if not masjid_id:
+            raise ValueError("A project key needs a masjid id")
         return await self._get(
             f"/v1/masjids/{quote(masjid_id, safe='')}/prayer-times/weekly"
         )
@@ -102,6 +122,8 @@ class MasjidboxClient:
         message = f"HTTP {status} {code or ''}".strip()
         if status == 401:
             raise MasjidboxAuthError(message)
+        if code == "INSUFFICIENT_SCOPE":
+            raise MasjidboxScopeError(message)
         if code in ("MASJID_NOT_FOUND", "INVALID_MASJID_ID"):
             raise MasjidboxNotFoundError(message)
         if status == 429:

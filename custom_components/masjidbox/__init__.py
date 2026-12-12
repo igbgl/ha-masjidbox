@@ -5,18 +5,20 @@ from __future__ import annotations
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ConfigEntryAuthFailed
+from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryError
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from .api import MasjidboxClient
 from .const import (
     CONF_HUB_API_KEY,
+    CONF_KEY_TYPE,
     CONF_MASJID_ID,
     CONF_POLL_INTERVAL,
     CONF_UNIQUE_ID,
     DEFAULT_POLL_INTERVAL_MINUTES,
     DOMAIN,
+    KEY_TYPE_PROJECT,
     MAX_POLL_INTERVAL_MINUTES,
     MIN_POLL_INTERVAL_MINUTES,
 )
@@ -53,9 +55,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     if not entry.data.get(CONF_HUB_API_KEY) or not entry.data.get(CONF_MASJID_ID):
         raise ConfigEntryAuthFailed("A MasjidBox Hub API key is required")
 
-    client = MasjidboxClient(
-        async_get_clientsession(hass), entry.data[CONF_HUB_API_KEY]
-    )
+    try:
+        client = MasjidboxClient(
+            async_get_clientsession(hass),
+            entry.data[CONF_HUB_API_KEY],
+            entry.data.get(CONF_KEY_TYPE, KEY_TYPE_PROJECT),
+        )
+    except ValueError as err:
+        raise ConfigEntryError(str(err)) from err
     coordinator = MasjidboxCoordinator(hass, entry, client)
     entry.async_on_unload(coordinator.cancel_midnight)
     await coordinator.async_config_entry_first_refresh()

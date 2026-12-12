@@ -3,19 +3,33 @@
     "step": {
       "user": {
         "title": "MasjidBox",
-        "description": "Prayer times come from the official MasjidBox API. Sign in at {hub_url}, request a personal project and, once MasjidBox approves it, create a key.",
-        "data": {
-          "hub_api_key": "MasjidBox API key",
-          "masjid": "Masjid name"
-        },
-        "data_description": {
-          "hub_api_key": "Your own key from {hub_url} (starts with mbx_). It is stored only in Home Assistant.",
-          "masjid": "Search by name, or paste the masjid's msj_… id."
+        "description": "Prayer times come from the official MasjidBox API, which needs a key. Which key do you use?",
+        "menu_options": {
+          "masjid_key": "My masjid's own key (I manage its MasjidBox dashboard)",
+          "personal_key": "Personal project key (needs MasjidBox approval)"
         }
       },
-      "reauth_masjid": {
+      "reauth_setup": {
         "title": "MasjidBox now needs an API key",
-        "description": "MasjidBox no longer allows reading times from its website. Sign in at {hub_url}, request a personal project and, once MasjidBox approves it, create a key. Your sensors and their history are kept.",
+        "description": "MasjidBox no longer allows reading times from its website. Your sensors and their history are kept. Which key do you use?",
+        "menu_options": {
+          "masjid_key": "My masjid's own key (I manage its MasjidBox dashboard)",
+          "personal_key": "Personal project key (needs MasjidBox approval)"
+        }
+      },
+      "masjid_key": {
+        "title": "Masjid key",
+        "description": "Create a key at {dashboard_url}. Choose **Publishable key** and set **Masjid profile** and **Prayer times** to Read. Leave everything else at None.",
+        "data": {
+          "hub_api_key": "MasjidBox API key"
+        },
+        "data_description": {
+          "hub_api_key": "Publishable key (starts with mbx_pk_). It is stored only in Home Assistant."
+        }
+      },
+      "personal_key": {
+        "title": "Personal project key",
+        "description": "Sign in at {hub_url}, request a personal project and, once MasjidBox approves it, create a key. A publishable key is enough.",
         "data": {
           "hub_api_key": "MasjidBox API key",
           "masjid": "Masjid name"
@@ -25,7 +39,17 @@
           "masjid": "Search by name, or paste the masjid's msj_… id."
         }
       },
-      "reauth_key": {
+      "reauth_masjid_key": {
+        "title": "MasjidBox refused your masjid key",
+        "description": "The key was revoked or expired, or it lacks the right **Prayer times: Read**. Fix its rights in the dashboard and enter it again, or create a new publishable key at {dashboard_url}.",
+        "data": {
+          "hub_api_key": "MasjidBox API key"
+        },
+        "data_description": {
+          "hub_api_key": "Publishable key (starts with mbx_pk_). It is stored only in Home Assistant."
+        }
+      },
+      "reauth_personal_key": {
         "title": "MasjidBox rejected your API key",
         "description": "Enter a new key from {hub_url}.",
         "data": {
@@ -36,7 +60,7 @@
         }
       },
       "pick": {
-        "title": "Choose your masjid",
+        "title": "Is this your masjid?",
         "data": {
           "masjid_id": "Masjid"
         }
@@ -48,7 +72,12 @@
       "masjid_not_found": "No masjid found. Check the name or id.",
       "rate_limited": "Too many requests or daily quota reached. Try again later.",
       "refused": "MasjidBox refused the request. Check your project's access; the log has the error code.",
-      "unknown": "An unexpected error occurred"
+      "unknown": "An unexpected error occurred",
+      "secret_key": "This is a secret key that could change your masjid's times. Create a publishable key with read rights, and revoke the secret key if you made it only for this.",
+      "masjid_key_scope": "This key lacks a right, or is a personal project key. A masjid key needs Masjid profile: Read and Prayer times: Read.",
+      "personal_key_scope": "This key may not read public masjids. It may be a masjid's own key: start again and choose that option.",
+      "masjid_not_listed": "This key's masjid is not in the MasjidBox directory yet. Ask MasjidBox to list it.",
+      "wrong_masjid": "This key belongs to a different masjid."
     },
     "abort": {
       "already_configured": "This masjid is already configured",
