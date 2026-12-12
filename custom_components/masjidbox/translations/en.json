@@ -3,23 +3,56 @@
     "step": {
       "user": {
         "title": "MasjidBox",
-        "description": "Enter your masjid unique ID (slug from masjidbox.com/prayer-times/…). Prayer times are read from the public prayer-times page.",
+        "description": "Prayer times come from the official MasjidBox API. Sign in at {hub_url}, request a personal project and, once MasjidBox approves it, create a key.",
         "data": {
-          "unique_id": "Masjid unique ID"
+          "hub_api_key": "MasjidBox API key",
+          "masjid": "Masjid name"
         },
         "data_description": {
-          "unique_id": "e.g. islam-bgl from https://masjidbox.com/prayer-times/islam-bgl"
+          "hub_api_key": "Your own key from {hub_url} (starts with mbx_). It is stored only in Home Assistant.",
+          "masjid": "Search by name, or paste the masjid's msj_… id."
+        }
+      },
+      "reauth_masjid": {
+        "title": "MasjidBox now needs an API key",
+        "description": "MasjidBox no longer allows reading times from its website. Sign in at {hub_url}, request a personal project and, once MasjidBox approves it, create a key. Your sensors and their history are kept.",
+        "data": {
+          "hub_api_key": "MasjidBox API key",
+          "masjid": "Masjid name"
+        },
+        "data_description": {
+          "hub_api_key": "Your own key from {hub_url} (starts with mbx_). It is stored only in Home Assistant.",
+          "masjid": "Search by name, or paste the masjid's msj_… id."
+        }
+      },
+      "reauth_key": {
+        "title": "MasjidBox rejected your API key",
+        "description": "Enter a new key from {hub_url}.",
+        "data": {
+          "hub_api_key": "MasjidBox API key"
+        },
+        "data_description": {
+          "hub_api_key": "Your own key from {hub_url} (starts with mbx_). It is stored only in Home Assistant."
+        }
+      },
+      "pick": {
+        "title": "Choose your masjid",
+        "data": {
+          "masjid_id": "Masjid"
         }
       }
     },
     "error": {
-      "cannot_connect": "Failed to connect to MasjidBox",
-      "unknown": "An unexpected error occurred",
-      "discovery_failed": "Could not read prayer times from the page (site layout may have changed)",
-      "invalid_unique_id": "Prayer-times page not found for this ID"
+      "cannot_connect": "Could not reach MasjidBox. Try again later.",
+      "invalid_auth": "MasjidBox rejected this key.",
+      "masjid_not_found": "No masjid found. Check the name or id.",
+      "rate_limited": "Too many requests or daily quota reached. Try again later.",
+      "refused": "MasjidBox refused the request. Check your project's access; the log has the error code.",
+      "unknown": "An unexpected error occurred"
     },
     "abort": {
-      "already_configured": "This masjid is already configured"
+      "already_configured": "This masjid is already configured",
+      "reauth_successful": "The API key was saved"
     }
   },
   "options": {
@@ -27,31 +60,61 @@
       "init": {
         "title": "MasjidBox options",
         "data": {
-          "poll_interval": "Update interval (minutes)",
-          "include_raw": "Include raw page payload in attributes"
+          "poll_interval": "Update interval (minutes)"
         },
         "data_description": {
-          "poll_interval": "How often to refresh prayer data",
-          "include_raw": "Adds a large raw JSON blob to the coordinator for debugging"
+          "poll_interval": "How often to refresh prayer times (5 minutes or more)"
         }
       }
     }
   },
   "entity": {
     "sensor": {
-      "fajr_adhan": { "name": "Fajr adhan" },
-      "fajr_iqamah": { "name": "Fajr iqamah" },
-      "sunrise": { "name": "Sunrise" },
-      "dhuhr_adhan": { "name": "Dhuhr adhan" },
-      "dhuhr_iqamah": { "name": "Dhuhr iqamah" },
-      "asr_adhan": { "name": "Asr adhan" },
-      "asr_iqamah": { "name": "Asr iqamah" },
-      "maghrib_adhan": { "name": "Maghrib adhan" },
-      "maghrib_iqamah": { "name": "Maghrib iqamah" },
-      "isha_adhan": { "name": "Isha adhan" },
-      "isha_iqamah": { "name": "Isha iqamah" },
-      "jumuah_adhan": { "name": "Jumuah adhan" },
-      "jumuah_iqamah": { "name": "Jumuah iqamah" }
+      "fajr_adhan": {
+        "name": "Fajr adhan"
+      },
+      "fajr_iqamah": {
+        "name": "Fajr iqamah"
+      },
+      "sunrise": {
+        "name": "Sunrise"
+      },
+      "dhuhr_adhan": {
+        "name": "Dhuhr adhan"
+      },
+      "dhuhr_iqamah": {
+        "name": "Dhuhr iqamah"
+      },
+      "asr_adhan": {
+        "name": "Asr adhan"
+      },
+      "asr_iqamah": {
+        "name": "Asr iqamah"
+      },
+      "maghrib_adhan": {
+        "name": "Maghrib adhan"
+      },
+      "maghrib_iqamah": {
+        "name": "Maghrib iqamah"
+      },
+      "isha_adhan": {
+        "name": "Isha adhan"
+      },
+      "isha_iqamah": {
+        "name": "Isha iqamah"
+      },
+      "jumuah_adhan": {
+        "name": "Jumuah adhan"
+      },
+      "jumuah_iqamah": {
+        "name": "Jumuah iqamah"
+      }
+    }
+  },
+  "issues": {
+    "masjid_not_found": {
+      "title": "{name} is no longer on MasjidBox",
+      "description": "MasjidBox no longer lists {name}, so its prayer times were removed. If the masjid is listed again under a new id, remove this integration entry and add it again."
     }
   }
 }

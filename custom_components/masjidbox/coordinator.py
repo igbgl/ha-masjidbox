@@ -2,212 +2,160 @@
 
 from __future__ import annotations
 
-from datetime import date, datetime, timedelta
+from collections.abc import Callable
+from datetime import date, datetime, timedelta, tzinfo
 import logging
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import ConfigEntryAuthFailed
+from homeassistant.helpers import issue_registry as ir
+from homeassistant.helpers.event import async_track_point_in_time
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 
-from .api import MasjidboxApiError, MasjidboxClient, MasjidboxConnectionError
+from .api import (
+    MasjidboxApiError,
+    MasjidboxAuthError,
+    MasjidboxClient,
+    MasjidboxNotFoundError,
+    MasjidboxRateLimitError,
+    MasjidboxTransientError,
+)
 from .const import (
-    CONF_INCLUDE_RAW,
+    CONF_ADDRESS,
+    CONF_MASJID_ID,
+    CONF_MASJID_NAME,
     CONF_POLL_INTERVAL,
-    CONF_UNIQUE_ID,
-    DEFAULT_INCLUDE_RAW,
     DEFAULT_POLL_INTERVAL_MINUTES,
     DOMAIN,
-    TIME_SENSOR_KEYS,
+    ISSUE_MASJID_NOT_FOUND,
 )
+from .schedule import build_times, covers
 
 _LOGGER = logging.getLogger(__name__)
 
 
-def _parse_iso(dt_str: str | None) -> datetime | None:
-    if not dt_str or not isinstance(dt_str, str):
-        return None
-    parsed = dt_util.parse_datetime(dt_str)
-    if parsed is None:
-        try:
-            parsed = datetime.fromisoformat(dt_str.replace("Z", "+00:00"))
-        except ValueError:
-            return None
-    return dt_util.as_utc(parsed)
-
-
-def _first_jumuah_time(
-    row: dict[str, Any],
-    *,
-    iqamah: bool,
-) -> datetime | None:
-    if iqamah:
-        iq = row.get("iqamah")
-        if not isinstance(iq, dict):
-            return None
-        raw = iq.get("jumuah")
-    else:
-        raw = row.get("jumuah")
-    if isinstance(raw, list) and raw:
-        return _parse_iso(str(raw[0]))
-    if isinstance(raw, str):
-        return _parse_iso(raw)
-    return None
-
-
-def _pick_today_row(
-    timetable: list[Any],
-) -> dict[str, Any] | None:
-    today_local = dt_util.now().date()
-    for row in timetable:
-        if not isinstance(row, dict):
-            continue
-        date_s = row.get("date")
-        if not date_s:
-            continue
-        row_dt = _parse_iso(str(date_s))
-        if row_dt is None:
-            continue
-        if dt_util.as_local(row_dt).date() == today_local:
-            return row
-    return None
-
-
-def _next_jumuah_date_local(today: date) -> date:
-    """Next Friday in the local calendar (today if today is Friday). Monday=0 … Friday=4."""
-    offset = (4 - today.weekday()) % 7
-    return today + timedelta(days=offset)
-
-
-def _find_row_for_local_date(
-    timetable: list[Any],
-    target: date,
-) -> dict[str, Any] | None:
-    """First timetable row whose `date` falls on target in local calendar."""
-    for row in timetable:
-        if not isinstance(row, dict):
-            continue
-        date_s = row.get("date")
-        if not date_s:
-            continue
-        row_dt = _parse_iso(str(date_s))
-        if row_dt is None:
-            continue
-        if dt_util.as_local(row_dt).date() == target:
-            return row
-    return None
-
-
-def _jumuah_times_from_row(row: dict[str, Any]) -> tuple[datetime | None, datetime | None]:
-    """Adhan and iqamah for Jumuah from API fields, with Dhuhr fallback if arrays absent."""
-    adhan = _first_jumuah_time(row, iqamah=False)
-    iqamah_t = _first_jumuah_time(row, iqamah=True)
-    if adhan is None and iqamah_t is None:
-        iq = row.get("iqamah") if isinstance(row.get("iqamah"), dict) else {}
-        adhan = _parse_iso(row.get("dhuhr"))
-        iqamah_t = _parse_iso(iq.get("dhuhr")) if iq else None
-    return adhan, iqamah_t
-
-
-def _build_times_dict(
-    today_row: dict[str, Any] | None,
-    jumuah_row: dict[str, Any] | None,
-) -> dict[str, datetime | None]:
-    """Daily prayers from today_row; Jumuah from jumuah_row (upcoming Friday)."""
-    times: dict[str, datetime | None] = {k: None for k in TIME_SENSOR_KEYS}
-
-    if today_row:
-        iq = (
-            today_row.get("iqamah")
-            if isinstance(today_row.get("iqamah"), dict)
-            else {}
-        )
-        times["fajr_adhan"] = _parse_iso(today_row.get("fajr"))
-        times["fajr_iqamah"] = _parse_iso(iq.get("fajr")) if iq else None
-        times["sunrise"] = _parse_iso(today_row.get("sunrise"))
-        times["dhuhr_adhan"] = _parse_iso(today_row.get("dhuhr"))
-        times["dhuhr_iqamah"] = _parse_iso(iq.get("dhuhr")) if iq else None
-        times["asr_adhan"] = _parse_iso(today_row.get("asr"))
-        times["asr_iqamah"] = _parse_iso(iq.get("asr")) if iq else None
-        times["maghrib_adhan"] = _parse_iso(today_row.get("maghrib"))
-        times["maghrib_iqamah"] = _parse_iso(iq.get("maghrib")) if iq else None
-        times["isha_adhan"] = _parse_iso(today_row.get("isha"))
-        times["isha_iqamah"] = _parse_iso(iq.get("isha")) if iq else None
-
-    if jumuah_row:
-        ja, ji = _jumuah_times_from_row(jumuah_row)
-        times["jumuah_adhan"] = ja
-        times["jumuah_iqamah"] = ji
-
-    return times
+def not_found_issue_id(entry: ConfigEntry) -> str:
+    """Repair issue id for one config entry."""
+    return f"{ISSUE_MASJID_NOT_FOUND}_{entry.entry_id}"
 
 
 class MasjidboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
-    """Coordinator for MasjidBox prayer data."""
+    """Polls the weekly schedule and keeps it as a cache for short outages."""
 
     def __init__(
-        self,
-        hass: HomeAssistant,
-        entry: ConfigEntry,
-        client: MasjidboxClient,
+        self, hass: HomeAssistant, entry: ConfigEntry, client: MasjidboxClient
     ) -> None:
-        poll_minutes = entry.options.get(
-            CONF_POLL_INTERVAL, DEFAULT_POLL_INTERVAL_MINUTES
-        )
-        try:
-            pm = int(poll_minutes)
-        except (TypeError, ValueError):
-            pm = DEFAULT_POLL_INTERVAL_MINUTES
-        interval_sec = max(60, pm * 60)
-
         super().__init__(
             hass,
             _LOGGER,
+            config_entry=entry,
             name=DOMAIN,
-            update_interval=timedelta(seconds=interval_sec),
+            update_interval=timedelta(
+                minutes=entry.options.get(
+                    CONF_POLL_INTERVAL, DEFAULT_POLL_INTERVAL_MINUTES
+                )
+            ),
         )
         self.entry = entry
         self.client = client
+        self._schedule: dict[str, Any] | None = None
+        self._tz: tzinfo | None = None
+        self._retry_at: datetime | None = None
+        self._cancel_midnight: Callable[[], None] | None = None
 
-    def _include_raw(self) -> bool:
-        return bool(self.entry.options.get(CONF_INCLUDE_RAW, DEFAULT_INCLUDE_RAW))
+    def _today(self) -> date:
+        return dt_util.utcnow().astimezone(self._tz).date()
+
+    def _cache_is_usable(self) -> bool:
+        return self._schedule is not None and covers(self._schedule, self._today())
 
     async def _async_update_data(self) -> dict[str, Any]:
+        if (
+            self._retry_at
+            and dt_util.utcnow() < self._retry_at
+            and self._cache_is_usable()
+        ):
+            return self._build()
+
         try:
-            payload = await self.client.fetch_timetable()
-        except MasjidboxConnectionError as err:
-            raise UpdateFailed(f"Connection error: {err}") from err
+            schedule = await self.client.get_weekly(self.entry.data[CONF_MASJID_ID])
+            tz = await dt_util.async_get_time_zone(schedule["timezone"])
+            if tz is None:
+                raise MasjidboxApiError("Unknown timezone in response")
+            today = dt_util.utcnow().astimezone(tz).date()
+            # Validate before replacing the cache.
+            if not covers(schedule, today):
+                raise MasjidboxTransientError("Schedule does not cover today")
+            build_times(schedule, today, tz)
+            _ = schedule["links"]["report"]
+        except MasjidboxAuthError as err:
+            raise ConfigEntryAuthFailed(str(err)) from err
+        except MasjidboxNotFoundError as err:
+            # The terms require dropping a masjid that left MasjidBox.
+            self._schedule = None
+            ir.async_create_issue(
+                self.hass,
+                DOMAIN,
+                not_found_issue_id(self.entry),
+                is_fixable=False,
+                severity=ir.IssueSeverity.ERROR,
+                translation_key=ISSUE_MASJID_NOT_FOUND,
+                translation_placeholders={"name": self.entry.data[CONF_MASJID_NAME]},
+            )
+            raise UpdateFailed(f"Masjid not found: {err}") from err
+        except MasjidboxTransientError as err:
+            retry_after = None
+            if isinstance(err, MasjidboxRateLimitError):
+                retry_after = err.retry_after
+                self._retry_at = dt_util.utcnow() + timedelta(seconds=retry_after)
+            if self._cache_is_usable():
+                _LOGGER.debug("Using cached schedule: %s", err)
+                return self._build()
+            raise UpdateFailed(str(err), retry_after=retry_after) from err
         except MasjidboxApiError as err:
-            raise UpdateFailed(f"MasjidBox error: {err}") from err
+            raise UpdateFailed(str(err)) from err
+        except (LookupError, TypeError, ValueError) as err:
+            raise UpdateFailed(f"Unexpected schedule format: {err!r}") from err
 
-        timetable = payload.get("timetable")
-        if not isinstance(timetable, list):
-            raise UpdateFailed("Invalid timetable in response")
+        self._schedule = schedule
+        self._tz = tz
+        self._retry_at = None
+        ir.async_delete_issue(self.hass, DOMAIN, not_found_issue_id(self.entry))
+        return self._build()
 
-        today_row = _pick_today_row(timetable)
-        if today_row is None:
-            _LOGGER.warning(
-                "No timetable row matched local today; daily sensors may be empty"
-            )
-
-        jumuah_date = _next_jumuah_date_local(dt_util.now().date())
-        jumuah_row = _find_row_for_local_date(timetable, jumuah_date)
-        if jumuah_row is None:
-            _LOGGER.debug(
-                "No timetable row for upcoming Jumuah (%s)",
-                jumuah_date.isoformat(),
-            )
-
-        times = _build_times_dict(today_row, jumuah_row)
-
-        result: dict[str, Any] = {
-            "unique_id": self.entry.data[CONF_UNIQUE_ID],
-            "masjid_name": payload.get("name"),
-            "address": payload.get("address"),
-            "times": times,
-            "today_row": today_row,
+    def _build(self) -> dict[str, Any]:
+        assert self._schedule is not None and self._tz is not None
+        self._schedule_midnight()
+        return {
+            "masjid_name": self.entry.data[CONF_MASJID_NAME],
+            "address": self.entry.data.get(CONF_ADDRESS),
+            "times": build_times(self._schedule, self._today(), self._tz),
+            "report_link": self._schedule["links"]["report"],
         }
-        if self._include_raw():
-            result["raw"] = payload
-        return result
+
+    def _schedule_midnight(self) -> None:
+        """Move to the next day at the masjid's midnight, without waiting for a poll."""
+        self.cancel_midnight()
+        midnight = datetime.combine(
+            self._today() + timedelta(days=1), datetime.min.time(), tzinfo=self._tz
+        )
+        self._cancel_midnight = async_track_point_in_time(
+            self.hass, self._handle_midnight, midnight
+        )
+
+    async def _handle_midnight(self, _now: datetime) -> None:
+        self._cancel_midnight = None
+        if self.last_update_success and self._cache_is_usable():
+            self.async_set_updated_data(self._build())
+        else:
+            await self.async_request_refresh()
+
+    @callback
+    def cancel_midnight(self) -> None:
+        """Cancel the pending day change."""
+        if self._cancel_midnight:
+            self._cancel_midnight()
+            self._cancel_midnight = None

@@ -6,22 +6,32 @@ from typing import Final
 
 DOMAIN: Final = "masjidbox"
 
-MASJIDBOX_ORIGIN: Final = "https://masjidbox.com"
-PRAYER_TIMES_PATH: Final = "/prayer-times"
+HUB_URL: Final = "https://hub.masjidbox.com"
 
-# Config / options
+# Config entry data. CONF_UNIQUE_ID is the legacy URL slug on migrated entries and
+# the masjid id on new ones; entity and device ids are built from it.
 CONF_UNIQUE_ID: Final = "unique_id"
-CONF_POLL_INTERVAL: Final = "poll_interval"
-CONF_INCLUDE_RAW: Final = "include_raw"
+CONF_HUB_API_KEY: Final = "hub_api_key"
+CONF_MASJID_ID: Final = "masjid_id"
+CONF_MASJID_NAME: Final = "masjid_name"
+CONF_ADDRESS: Final = "address"
 
-# Options store poll interval in minutes; coordinator converts to seconds.
+# Form field only, never stored.
+CONF_MASJID: Final = "masjid"
+
+# Options
+CONF_POLL_INTERVAL: Final = "poll_interval"
 DEFAULT_POLL_INTERVAL_MINUTES: Final = 30
-DEFAULT_INCLUDE_RAW: Final = False
+MIN_POLL_INTERVAL_MINUTES: Final = 5
+MAX_POLL_INTERVAL_MINUTES: Final = 24 * 60
 
 MANUFACTURER: Final = "MasjidBox"
 MODEL: Final = "Prayer times"
 
-ATTRIBUTION: Final = "Data provided by MasjidBox (unofficial)"
+# Wording required by https://hub.masjidbox.com/docs/attribution
+ATTRIBUTION: Final = "Prayer times provided by Masjidbox"
+
+ISSUE_MASJID_NOT_FOUND: Final = "masjid_not_found"
 
 TIME_SENSOR_KEYS: Final = (
     "fajr_adhan",

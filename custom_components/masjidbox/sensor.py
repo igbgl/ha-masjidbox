@@ -19,7 +19,6 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import (
     ATTRIBUTION,
-    CONF_INCLUDE_RAW,
     CONF_UNIQUE_ID,
     DOMAIN,
     MANUFACTURER,
@@ -103,6 +102,7 @@ class MasjidboxPrayerSensor(
             "name": name,
             "manufacturer": MANUFACTURER,
             "model": MODEL,
+            "configuration_url": (self.coordinator.data or {}).get("report_link"),
         }
 
     @property
@@ -113,15 +113,7 @@ class MasjidboxPrayerSensor(
     def extra_state_attributes(self) -> dict[str, Any] | None:
         if not self.coordinator.data:
             return None
-        attrs: dict[str, Any] = {}
-        addr = self.coordinator.data.get("address")
-        if addr:
-            attrs["address"] = addr
-        # Avoid attaching the full API payload to every entity.
-        if (
-            self.entity_description.key == "fajr_adhan"
-            and self.coordinator.entry.options.get(CONF_INCLUDE_RAW)
-            and (raw := self.coordinator.data.get("raw"))
-        ):
-            attrs["raw"] = raw
-        return attrs or None
+        attrs = {"report_link": self.coordinator.data["report_link"]}
+        if address := self.coordinator.data.get("address"):
+            attrs["address"] = address
+        return attrs

@@ -1,0 +1,2 @@
+# Python 3.13: pip install -r requirements-test.txt && pytest
+pytest-homeassistant-custom-component==0.13.301
